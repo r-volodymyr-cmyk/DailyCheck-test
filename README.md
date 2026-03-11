@@ -1,36 +1,134 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DailyCheck Test Task
 
-## Getting Started
+Full implementation with:
+- PostgreSQL in Docker
+- CSV import
+- n8n workflow (manual + daily schedule)
+- Next.js UI
+- Prisma ORM
+- API routes in Next.js (backend layer) used by UI
 
-First, run the development server:
+## Quick Start (from scratch)
+
+### 0) Prerequisites
+- Docker
+- Node.js 18+
+- npm
+
+### 1) Start PostgreSQL in Docker
+
+```bash
+docker compose up -d postgres
+```
+
+### 2) Init DB schema + import CSV
+
+```bash
+docker exec -i dailycheck-postgres psql -U dailycheck -d dailycheck -f /docker-entrypoint-initdb.d/01-schema.sql
+docker exec -i dailycheck-postgres psql -U dailycheck -d dailycheck -f /data/import.sql
+```
+
+### 3) Start n8n
+
+```bash
+docker compose up -d n8n
+```
+
+Open `http://localhost:5678`.
+
+### 4) Configure Postgres credentials in n8n
+
+Create Postgres credentials:
+- **Host**: `postgres`
+- **Database**: `dailycheck`
+- **User**: `dailycheck`
+- **Password**: `dailycheck`
+- **Port**: `5432`
+
+Optionally rename to `DailyCheck Postgres` (workflow.json references this name).
+
+### 5) Import workflow
+
+Import `n8n/workflow.json` and ensure both Postgres nodes use your credentials.
+
+### 6) Prepare env for Next.js + Prisma
+
+Create `.env`:
+
+```bash
+DATABASE_URL=postgres://dailycheck:dailycheck@localhost:5432/dailycheck
+```
+
+### 7) Generate Prisma client + install deps
+
+```bash
+npm install
+npx prisma generate
+```
+
+### 8) Run UI (with realtime updates)
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open `http://localhost:3000`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Pages:
+- `/` Dashboard
+- `/issues` Issues table
+- `/account/[accountId]` Account detail
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## How the data flows
 
-## Learn More
+1. CSV is loaded into Postgres with `db/import.sql`.
+2. n8n runs SQL checks and writes to:
+   - `issues`
+   - `account_checks`
+   - `account_logs`
+3. Next.js UI calls **API routes** (backend layer):
+   - `GET /api/dashboard`
+   - `GET /api/issues`
+   - `GET /api/account/:accountId`
+4. API routes read data using Prisma and return JSON.
+5. A lightweight Socket.IO server watches DB changes and triggers `router.refresh()` on the UI.
 
-To learn more about Next.js, take a look at the following resources:
+## How to verify Schedule Trigger works
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Option A (wait for next run):
+- The schedule is set to run daily at **08:00** (server timezone: `Europe/Kiev`).
+- Check `Executions` in n8n after 08:00.
+- Verify new rows in `account_logs` with latest timestamp:
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```bash
+docker exec -i dailycheck-postgres psql -U dailycheck -d dailycheck -c "SELECT * FROM account_logs ORDER BY checked_at DESC LIMIT 3;"
+```
 
-## Deploy on Vercel
+Option B (change schedule to run soon):
+1. Open the workflow.
+2. Click **Schedule Trigger** node.
+3. Temporarily set it to run every minute (or set a time a few minutes ahead).
+4. Save and activate workflow.
+5. Verify new execution appears in `Executions` and new rows in `account_logs`.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Realtime UI updates
+The UI auto-refreshes when new rows are written into `issues` or `account_logs`.\n\nTo check:\n1. Open `/issues` in the browser.\n2. Run the workflow manually in n8n.\n3. The list should update within ~5 seconds without reloading.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Notes
+- `db/schema.sql` + `db/import.sql` are only for initial DB setup + CSV load.
+- Prisma is used by Next.js API routes to read data.
+- n8n writes to the DB; UI shows the latest data without server restart.
+
+## Files delivered
+
+- `db/schema.sql` – database schema
+- `db/import.sql` – CSV import + accounts/campaigns extraction
+- `prisma/schema.prisma` – ORM schema
+- `n8n/workflow.json` – workflow export
+- Next.js app in `app/` + `lib/`
+
+## Notes on edge cases
+The workflow SQL handles:
+- Missing prev_7_days (NULL sums)
+- NULL metric values (COALESCE)
+- Division by zero (NULLIF)

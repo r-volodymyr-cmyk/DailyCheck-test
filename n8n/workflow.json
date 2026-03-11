@@ -1,0 +1,162 @@
+{
+  "name": "DailyCheck - Google Ads Health Checks",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "triggerTimes": {
+          "item": [
+            {
+              "mode": "everyDay",
+              "hour": 8,
+              "minute": 0
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH max_date AS (\n  SELECT MAX(stat_date) AS max_date\n  FROM raw_stats\n),\ncampaign_agg AS (\n  SELECT\n    account_id,\n    external_object_id AS campaign_id,\n    external_object_name AS campaign_name,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '6 days' AND max_date.max_date THEN COALESCE(cost,0) END) AS last_cost,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '6 days' AND max_date.max_date THEN COALESCE(impressions,0) END) AS last_impr,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '6 days' AND max_date.max_date THEN COALESCE(clicks,0) END) AS last_clicks,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '6 days' AND max_date.max_date THEN COALESCE(conversions,0) END) AS last_conv,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '13 days' AND max_date.max_date - INTERVAL '7 days' THEN COALESCE(cost,0) END) AS prev_cost,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '13 days' AND max_date.max_date - INTERVAL '7 days' THEN COALESCE(impressions,0) END) AS prev_impr,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '13 days' AND max_date.max_date - INTERVAL '7 days' THEN COALESCE(clicks,0) END) AS prev_clicks,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '13 days' AND max_date.max_date - INTERVAL '7 days' THEN COALESCE(conversions,0) END) AS prev_conv\n  FROM raw_stats\n  CROSS JOIN max_date\n  WHERE external_object_type = 'campaign'\n  GROUP BY account_id, external_object_id, external_object_name\n),\ncalc AS (\n  SELECT\n    *,\n    (last_clicks / NULLIF(last_impr, 0)) AS last_ctr,\n    (prev_clicks / NULLIF(prev_impr, 0)) AS prev_ctr,\n    (last_cost / NULLIF(last_clicks, 0)) AS last_avg_cpc,\n    (prev_cost / NULLIF(prev_clicks, 0)) AS prev_avg_cpc,\n    (last_cost / NULLIF(last_conv, 0)) AS last_cpa,\n    (prev_cost / NULLIF(prev_conv, 0)) AS prev_cpa\n  FROM campaign_agg\n)\nINSERT INTO issues (account_id, campaign_id, campaign_name, trigger, last_7_value, prev_7_value, detected_at)\nSELECT account_id, campaign_id, campaign_name, 'CTR_decreased', last_ctr, prev_ctr, NOW()\nFROM calc\nWHERE prev_ctr IS NOT NULL AND last_ctr IS NOT NULL AND last_ctr < prev_ctr\nUNION ALL\nSELECT account_id, campaign_id, campaign_name, 'Impressions_decreased', last_impr, prev_impr, NOW()\nFROM calc\nWHERE prev_impr IS NOT NULL AND last_impr IS NOT NULL AND last_impr < prev_impr\nUNION ALL\nSELECT account_id, campaign_id, campaign_name, 'Avg_CPC_increased', last_avg_cpc, prev_avg_cpc, NOW()\nFROM calc\nWHERE prev_avg_cpc IS NOT NULL AND last_avg_cpc IS NOT NULL AND last_avg_cpc > prev_avg_cpc\nUNION ALL\nSELECT account_id, campaign_id, campaign_name, 'Conversions_decreased', last_conv, prev_conv, NOW()\nFROM calc\nWHERE prev_conv IS NOT NULL AND last_conv IS NOT NULL AND last_conv < prev_conv\nUNION ALL\nSELECT account_id, campaign_id, campaign_name, 'Cost_per_conversion_increased', last_cpa, prev_cpa, NOW()\nFROM calc\nWHERE prev_cpa IS NOT NULL AND last_cpa IS NOT NULL AND last_cpa > prev_cpa;"
+      },
+      "id": "insert-issues",
+      "name": "Insert Issues",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        -260,
+        210
+      ],
+      "credentials": {
+        "postgres": {
+          "name": "DailyCheck Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH max_date AS (\n  SELECT MAX(stat_date) AS max_date\n  FROM raw_stats\n),\nacct_agg AS (\n  SELECT\n    account_id,\n    SUM(CASE WHEN stat_date BETWEEN max_date.max_date - INTERVAL '6 days' AND max_date.max_date THEN COALESCE(conversions,0) END) AS last_conv\n  FROM raw_stats\n  CROSS JOIN max_date\n  WHERE external_object_type = 'account'\n  GROUP BY account_id\n),\nchecks AS (\n  INSERT INTO account_checks (account_id, last_7_conversions, status, checked_at)\n  SELECT\n    account_id,\n    last_conv,\n    CASE WHEN last_conv >= 1 THEN 'passed' ELSE 'failed' END,\n    NOW()\n  FROM acct_agg\n  RETURNING account_id, checked_at\n)\nINSERT INTO account_logs (account_id, type, checked_at)\nSELECT account_id, 'check_completed', checked_at\nFROM checks;"
+      },
+      "id": "account-checks",
+      "name": "Account Checks + Logs",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [
+        80,
+        210
+      ],
+      "credentials": {
+        "postgres": {
+          "name": "DailyCheck Postgres"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "source",
+              "name": "source",
+              "value": "={{$json?.triggerTime ? 'schedule' : 'manual'}}",
+              "type": "string"
+            },
+            {
+              "id": "triggered_at",
+              "name": "triggered_at",
+              "value": "={{$json?.triggerTime ?? $json?.timestamp ?? $now}}",
+              "type": "string"
+            },
+            {
+              "id": "execution_id",
+              "name": "execution_id",
+              "value": "={{$execution?.id ?? ''}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "dotNotation": true
+        }
+      },
+      "id": "normalize-trigger",
+      "name": "Normalize Trigger",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3,
+      "position": [
+        -420,
+        210
+      ]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Normalize Trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Issues": {
+      "main": [
+        [
+          {
+            "node": "Account Checks + Logs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Trigger": {
+      "main": [
+        [
+          {
+            "node": "Insert Issues",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

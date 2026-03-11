@@ -1,66 +1,75 @@
-import Image from "next/image";
-import styles from "./page.module.css";
+import { headers } from 'next/headers';
 
-export default function Home() {
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
+type DashboardStats = {
+  totalAccounts: number;
+  passed: number;
+  failed: number;
+  issues: number;
+  lastCheckAt: string | null;
+};
+
+function formatDate(value: string | null) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return new Intl.DateTimeFormat('en-GB', {
+    dateStyle: 'medium',
+    timeStyle: 'short'
+  }).format(date);
+}
+
+async function getBaseUrl() {
+  const hdrs = await headers();
+  const proto = hdrs.get('x-forwarded-proto') ?? 'http';
+  const host = hdrs.get('x-forwarded-host') ?? hdrs.get('host') ?? 'localhost:3000';
+  return `${proto}://${host}`;
+}
+
+async function fetchDashboardStats(): Promise<DashboardStats> {
+  const baseUrl = await getBaseUrl();
+  const response = await fetch(`${baseUrl}/api/dashboard`, {
+    cache: 'no-store'
+  });
+
+  if (!response.ok) {
+    throw new Error('Failed to load dashboard stats');
+  }
+
+  return response.json();
+}
+
+export default async function DashboardPage() {
+  const stats = await fetchDashboardStats();
+
   return (
-    <div className={styles.page}>
-      <main className={styles.main}>
-        <Image
-          className={styles.logo}
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className={styles.intro}>
-          <h1>To get started, edit the page.tsx file.</h1>
-          <p>
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div>
+      <h1>Dashboard</h1>
+      <p className="section-title">Overview</p>
+      <div className="grid grid-4">
+        <div className="card">
+          <h3>Total Accounts</h3>
+          <div className="metric">{stats.totalAccounts ?? 0}</div>
         </div>
-        <div className={styles.ctas}>
-          <a
-            className={styles.primary}
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className={styles.logo}
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
-            />
-            Deploy Now
-          </a>
-          <a
-            className={styles.secondary}
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
+        <div className="card">
+          <h3>Passed</h3>
+          <div className="metric">{stats.passed ?? 0}</div>
         </div>
-      </main>
+        <div className="card">
+          <h3>Failed</h3>
+          <div className="metric">{stats.failed ?? 0}</div>
+        </div>
+        <div className="card">
+          <h3>Issues</h3>
+          <div className="metric">{stats.issues ?? 0}</div>
+        </div>
+      </div>
+
+      <p className="section-title">Last Check</p>
+      <div className="card">
+        <div className="kv">Last check completed: <span>{formatDate(stats.lastCheckAt)}</span></div>
+      </div>
     </div>
   );
 }

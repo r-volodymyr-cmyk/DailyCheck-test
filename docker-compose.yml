@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: dailycheck-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: dailycheck
+      POSTGRES_PASSWORD: dailycheck
+      POSTGRES_DB: dailycheck
+    ports:
+      - '5432:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./Test_DB - Sheet1.csv:/data/Test_DB - Sheet1.csv:ro
+      - ./db/import.sql:/data/import.sql:ro
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U dailycheck -d dailycheck']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  n8n:
+    image: n8nio/n8n:1.88.0
+    container_name: dailycheck-n8n
+    restart: unless-stopped
+    ports:
+      - '5678:5678'
+    environment:
+      N8N_HOST: localhost
+      N8N_PORT: 5678
+      N8N_PROTOCOL: http
+      GENERIC_TIMEZONE: Europe/Kiev
+      TZ: Europe/Kiev
+    volumes:
+      - n8n_data:/home/node/.n8n
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  n8n_data:

@@ -1,0 +1,98 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model RawStat {
+  id                   BigInt   @id
+  stat_date            DateTime @db.Date
+  external_object_id   String
+  external_object_name String?
+  external_object_type String
+  account_id           BigInt
+  cost                 Decimal? @db.Decimal(14, 4)
+  impressions          BigInt?
+  clicks               BigInt?
+  conversions          Decimal? @db.Decimal(14, 4)
+  source               String?
+  group_name           String?
+  group_value          String?
+  created_date         DateTime? @db.Timestamp(0)
+  updated_date         DateTime? @db.Timestamp(0)
+  group_name_n         String?
+  group_value_n        String?
+  parent_object_type   String?
+  parent_object_id     String?
+  meta_value           String?
+
+  @@map("raw_stats")
+  @@index([external_object_type, stat_date], name: "idx_raw_stats_type_date")
+  @@index([account_id], name: "idx_raw_stats_account")
+}
+
+model Account {
+  account_id          BigInt   @id
+  account_external_id String?
+  account_name        String?
+
+  campaigns Campaign[]
+  issues    Issue[]
+  checks    AccountCheck[]
+  logs      AccountLog[]
+
+  @@map("accounts")
+}
+
+model Campaign {
+  campaign_id   String  @id
+  campaign_name String?
+  account_id    BigInt?
+  account       Account? @relation(fields: [account_id], references: [account_id])
+
+  @@map("campaigns")
+}
+
+model Issue {
+  id           BigInt   @id @default(autoincrement())
+  account_id   BigInt
+  campaign_id  String?
+  campaign_name String
+  trigger      String
+  last_7_value Decimal? @db.Decimal(14, 4)
+  prev_7_value Decimal? @db.Decimal(14, 4)
+  detected_at  DateTime @default(now()) @db.Timestamp(0)
+
+  account Account @relation(fields: [account_id], references: [account_id])
+
+  @@map("issues")
+  @@index([detected_at(sort: Desc)], name: "idx_issues_detected_at")
+}
+
+model AccountCheck {
+  id                 BigInt   @id @default(autoincrement())
+  account_id         BigInt
+  last_7_conversions Decimal? @db.Decimal(14, 4)
+  status             String
+  checked_at         DateTime @default(now()) @db.Timestamp(0)
+
+  account Account @relation(fields: [account_id], references: [account_id])
+
+  @@map("account_checks")
+  @@index([account_id, checked_at(sort: Desc)], name: "idx_account_checks_account_time")
+}
+
+model AccountLog {
+  id         BigInt   @id @default(autoincrement())
+  account_id BigInt
+  type       String
+  checked_at DateTime @default(now()) @db.Timestamp(0)
+
+  account Account @relation(fields: [account_id], references: [account_id])
+
+  @@map("account_logs")
+  @@index([account_id, checked_at(sort: Desc)], name: "idx_account_logs_account_time")
+}
